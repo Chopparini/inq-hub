@@ -23,9 +23,9 @@ class Dimensions(CamelModel):
 
 class QuoteItemIn(CamelModel):
     product_id: int
-    quantity: int = Field(gt=0)
-    unit_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
-    notes: str | None = None
+    quantity: int = Field(gt=0, le=10_000_000)
+    unit_price: Decimal | None = Field(default=None, gt=0, le=99_999.99, max_digits=10, decimal_places=2)
+    notes: str | None = Field(default=None, max_length=1000)
 
 
 class QuoteIn(CamelModel):
@@ -49,7 +49,7 @@ class QuoteIn(CamelModel):
     status: QuoteStatus = QuoteStatus.DRAFT
     quote_date: date | None = None
     valid_until: date | None = None
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=2000)
     items: list[QuoteItemIn] = Field(min_length=1)
 
     @model_validator(mode="after")
