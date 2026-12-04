@@ -11,6 +11,14 @@
 
 Inq-Hub to system do przygotowywania wycen opakowań kartonowych dla firmy sprzedażowej. Handlowiec wybiera klienta i produkty z katalogu, podaje nakład, a system nadaje numer wyceny, liczy wartość i przechowuje historię ze statusem (wersja robocza, wysłana, zaakceptowana). Zastępuje wyceny prowadzone w arkuszach i mailach jednym miejscem dostępnym z przeglądarki.
 
+## Funkcjonalności
+
+- Rejestracja i logowanie (role: handlowiec, administrator)
+- Wyceny: tworzenie, edycja, usuwanie, statusy (wersja robocza, wysłana, zaakceptowana)
+- Lista wycen z filtrowaniem po statusie i kliencie oraz podsumowaniem (liczba wycen, aktywne, łączna wartość)
+- Baza klientów – przeglądanie; dodawanie, edycja i usuwanie dla administratora
+- Katalog produktów do wyboru w wycenie, cena z cennika albo własna
+
 ## Zespół
 
 Hanka&Kartony
@@ -32,34 +40,37 @@ Hanka&Kartony
 | IaC i CI/CD | Terraform, GitHub Actions, GitHub Container Registry |
 | Testy | pytest, httpx, Playwright |
 
-## Deploy
+## Architektura
 
-### Wdrożenie (CI/CD)
+```mermaid
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 5, "bottom": 25}}}}%%
+flowchart LR
+    U["Użytkownik"]
+    subgraph VNET["vnet-projekt 10.0.0.0/16 – Azure"]
+        subgraph APP["snet-app 10.0.2.0/24 – Container Apps cae-inqhub"]
+            FE["Presentation<br/>ca-inqhub-frontend<br/>nginx + React"]
+            BE["Application<br/>ca-inqhub-backend<br/>FastAPI"]
+        end
+        subgraph DBNET["snet-db 10.0.3.0/24 – prywatna"]
+            DB[("Data<br/>psql-inqhub<br/>PostgreSQL 16")]
+        end
+    end
+    LOG["Log Analytics<br/>log-inqhub"]
 
-Każdy push i PR do `development`, `main` i `release/**` uruchamia CI: skan sekretów i podatności, testy backendu oraz build obrazów i frontendu. Push na `main` dodatkowo wdraża aplikację:
+    U -- "HTTPS 443" --> FE
+    FE -- "/api, port 8000<br/>tylko wewnątrz środowiska" --> BE
+    BE -- "port 5432, TLS" --> DB
+    BE -. "logi" .-> LOG
+    DB -. "logi" .-> LOG
+```
 
-1. obrazy backendu i frontendu trafiają do GHCR z tagiem commita,
-2. `az containerapp update` podmienia obrazy w Container Apps (logowanie do Azure przez OIDC),
-3. healthcheck sprawdza `/api/health` i czy `/api/version` zgadza się z commitem,
-4. testy API i E2E na produkcji.
-
-Infrastrukturę opisuje Terraform w `terraform/` (stan w Azure Storage). Obrazy kontenerów podmienia pipeline, nie Terraform.
-
-### Baza danych w chmurze
-
-Backend łączy się z bazą jako `inqhub_app`, który może tylko odczytywać i zmieniać dane, bez zmian w strukturze tabel. Połączenie jest szyfrowane (`sslmode=require`). Pełne uprawnienia ma tylko administrator serwera.
-
-Nowa baza wymaga dwóch kroków, oba w kontenerze backendu (baza nie jest dostępna spoza sieci):
-
-1. Tabele i dane startowe, z adresem konta administratora:
-
-   ```bash
-   az containerapp exec --name ca-inqhub-backend --resource-group rg-wsb-projekt \
-     --command "env DATABASE_URL=<adres z kontem administratora> ADMIN_PASSWORD=<hasło> SALES_PASSWORD=<hasło> python -m app.scripts.init_db"
-   ```
-
-2. Użytkownik `inqhub_app`: polecenia z `backend/db/app_user.sql` z własnym, losowym hasłem zamiast `demo123`, wykonane kontem administratora. Hasło trafia do `database_url` w `terraform.tfvars`.
-
+| Warstwa | Zasoby | Dostęp |
+|---|---|---|
+| Web | `ca-inqhub-frontend` – nginx serwuje React i przekazuje `/api` do backendu | jedyny publiczny punkt wejścia, tylko HTTPS |
+| App | `ca-inqhub-backend` – FastAPI | ingress wewnętrzny, niedostępny z internetu |
+| Dane | `psql-inqhub` – PostgreSQL 16 Flexible Server | prywatna podsieć, `nsg-db` wpuszcza 5432 tylko z `snet-app` |
+| Logi | `log-inqhub` – logi kontenerów i bazy | portal Azure, zapytania KQL |
+| CI/CD | GitHub Actions → GHCR → Container Apps | logowanie do Azure przez OIDC, bez haseł w repo |
 
 ## Uruchomienie lokalne
 
@@ -167,14 +178,6 @@ Zatrzymanie kontenerów backendu i frontendu:
 docker rm -f inq-hub-backend inq-hub-frontend
 ```
 
-## Funkcjonalności
-
-- Rejestracja i logowanie (role: handlowiec, administrator)
-- Wyceny: tworzenie, edycja, usuwanie, statusy (wersja robocza, wysłana, zaakceptowana)
-- Lista wycen z filtrowaniem po statusie i kliencie oraz podsumowaniem (liczba wycen, aktywne, łączna wartość)
-- Baza klientów – przeglądanie; dodawanie, edycja i usuwanie dla administratora
-- Katalog produktów do wyboru w wycenie, cena z cennika albo własna
-
 ## API
 
 - Swagger (testowanie): http://localhost:8000/docs
@@ -224,6 +227,102 @@ curl -X POST http://localhost:8000/api/quotes \
   -d '{"clientId": 2, "items": [{"productId": 1, "quantity": 500}]}'
 ```
 
+## Testy
+
+| Rodzaj | Gdzie | Uruchomienie |
+|---|---|---|
+| jednostkowe | `backend/tests` | `cd backend && pytest -v` |
+| API | `backend/tests/test_live_api.py` | `cd backend && LIVE_APP_URL=http://localhost:8000 pytest tests/test_live_api.py -v` |
+| E2E | `e2e/tests` | `cd e2e && npm ci && npx playwright install --with-deps chromium && npx playwright test` |
+
+Testy API i E2E wymagają działającej aplikacji. Adres podaje `LIVE_APP_URL` (dla E2E domyślnie `http://localhost:5173`), konto `LIVE_USER` i `LIVE_PASSWORD` (domyślnie konto testowe z lokalnej bazy). Bez `LIVE_APP_URL` testy API są pomijane. Na systemach nieobsługiwanych przez Playwright testy E2E można uruchomić w obrazie `mcr.microsoft.com/playwright`.
+
+### Wyniki w CI
+
+Testy jednostkowe idą przy każdym pushu i PR. Po wdrożeniu na `main` job `e2e-tests` uruchamia testy API i E2E na produkcji. Raporty są w przebiegu w Actions → **Artifacts** → `raporty-testow`:
+
+- `backend/test-results/api.xml` – wynik testów API (JUnit)
+- `e2e/playwright-report/index.html` – raport HTML Playwrighta
+- `e2e/test-results/` – przy błędzie screenshot, wideo i trace (`npx playwright show-trace <plik>`)
+
+Czerwony `e2e-tests` przy zielonym `healthcheck` oznacza, że aplikacja działa, ale któraś ścieżka zwraca zły wynik. Zacznij od raportu HTML.
+
+## Deploy
+
+### Wdrożenie (CI/CD)
+
+Każdy push i PR do `development`, `main` i `release/**` uruchamia CI: skan sekretów i podatności, testy backendu oraz build obrazów i frontendu. Push na `main` dodatkowo wdraża aplikację:
+
+1. obrazy backendu i frontendu trafiają do GHCR z tagiem commita,
+2. `az containerapp update` podmienia obrazy w Container Apps (logowanie do Azure przez OIDC),
+3. healthcheck sprawdza `/api/health` i czy `/api/version` zgadza się z commitem,
+4. testy API i E2E na produkcji.
+
+Infrastrukturę opisuje Terraform w `terraform/` (stan w Azure Storage). Obrazy kontenerów podmienia pipeline, nie Terraform.
+
+### Baza danych w chmurze
+
+Backend łączy się z bazą jako `inqhub_app`, który może tylko odczytywać i zmieniać dane, bez zmian w strukturze tabel. Połączenie jest szyfrowane (`sslmode=require`). Pełne uprawnienia ma tylko administrator serwera.
+
+Nowa baza wymaga dwóch kroków, oba w kontenerze backendu (baza nie jest dostępna spoza sieci):
+
+1. Tabele i dane startowe, z adresem konta administratora:
+
+   ```bash
+   az containerapp exec --name ca-inqhub-backend --resource-group rg-wsb-projekt \
+     --command "env DATABASE_URL=<adres z kontem administratora> ADMIN_PASSWORD=<hasło> SALES_PASSWORD=<hasło> python -m app.scripts.init_db"
+   ```
+
+2. Użytkownik `inqhub_app`: polecenia z `backend/db/app_user.sql` z własnym, losowym hasłem zamiast `demo123`, wykonane kontem administratora. Hasło trafia do `database_url` w `terraform.tfvars`.
+
+## Bezpieczeństwo
+
+### Reguły ruchu
+
+| Warstwa | Kierunek | Źródło / cel | Port | Akcja | Uzasadnienie |
+|---|---|---|---|---|---|
+| Web (frontend) | Inbound | Internet | 443 | Allow | jedyny publiczny punkt wejścia |
+| | Inbound | Internet | 80 | przekierowanie | HTTP przekierowany na HTTPS |
+| | Outbound | backend | 80 → 8000 | Allow | nginx przekazuje `/api` do backendu wewnątrz środowiska |
+| App (backend) | Inbound | frontend (środowisko Container Apps) | 8000 | Allow | ingress wewnętrzny |
+| | Inbound | VirtualNetwork | 10250, 30000–32767 | Allow | ruch infrastruktury Container Apps |
+| | Inbound | VirtualNetwork | dowolny | Deny | pozostały ruch z sieci |
+| | Outbound | `snet-db` | 5432 | Allow | połączenie z bazą, TLS 1.2 |
+| DB (PostgreSQL) | Inbound | `snet-app` (10.0.2.0/24) | 5432 | Allow | tylko backend |
+| | Inbound | VirtualNetwork | dowolny | Deny | pozostałe podsieci |
+| | Inbound | Internet | dowolny | Deny | brak publicznego dostępu |
+| | Outbound | – | – | domyślne Azure | baza nie inicjuje połączeń |
+
+
+### Weryfikacja
+
+| Test | Jak sprawdzić | Oczekiwany wynik |
+|---|---|---|
+| Baza niedostępna z internetu | `Test-NetConnection psql-inqhub.postgres.database.azure.com -Port 5432` | brak połączenia albo brak nazwy w DNS |
+| Backend niedostępny z internetu | publiczny adres backendu z `/api/health` | brak odpowiedzi API |
+| Przekierowanie na HTTPS | `curl -I http://<adres frontendu>` | kod przekierowania i `Location: https://...` |
+| Nagłówki bezpieczeństwa | DevTools → Network → Response Headers | `strict-transport-security`, `x-content-type-options`, `x-frame-options`, `referrer-policy` |
+| Zapis danych | dodanie wyceny w aplikacji i odświeżenie strony | wycena widoczna na liście |
+
+## Monitoring i koszty
+
+| Obszar | Konfiguracja |
+|---|---|
+| Budżet | Azure Cost Management, 5 USD/mies., alerty e-mail do zespołu przy 50%, 80% i 100% |
+| Health check | `GET /api/health`: 200 `UP` albo 503 `DOWN` bez bazy; sonda readiness backendu i sprawdzenie po wdrożeniu |
+| Sondy liveness | backend `/api/version` (niezależna od bazy), frontend `/` |
+| Logi | Log Analytics `log-inqhub`, retencja 30 dni, limit 0,5 GB/dzień; backend w `ContainerAppConsoleLogs_CL`, baza w `AzureDiagnostics`; poziom: `LOG_LEVEL` |
+| Dashboard | `inq-hub monitoring` w `rg-wsb-projekt`: żądania wg kodów, czas odpowiedzi, CPU i pamięć, metryki bazy |
+
+Zdarzenia backendu w Log Analytics:
+
+```kusto
+ContainerAppConsoleLogs_CL
+| where ContainerAppName_s == "ca-inqhub-backend"
+| where Log_s has_any ("WARNING", "ERROR")
+| order by TimeGenerated desc
+```
+
 ## Struktura projektu
 
 ```
@@ -260,67 +359,6 @@ inq-hub/
 └── README.md
 ```
 
-## Bezpieczeństwo
-
-### Reguły ruchu
-
-| Warstwa | Kierunek | Źródło / cel | Port | Akcja | Uzasadnienie |
-|---|---|---|---|---|---|
-| Web (frontend) | Inbound | Internet | 443 | Allow | jedyny publiczny punkt wejścia |
-| | Inbound | Internet | 80 | przekierowanie | HTTP przekierowany na HTTPS |
-| | Outbound | backend | 80 → 8000 | Allow | nginx przekazuje `/api` do backendu wewnątrz środowiska |
-| App (backend) | Inbound | frontend (środowisko Container Apps) | 8000 | Allow | ingress wewnętrzny |
-| | Inbound | VirtualNetwork | 10250, 30000–32767 | Allow | ruch infrastruktury Container Apps |
-| | Inbound | VirtualNetwork | dowolny | Deny | pozostały ruch z sieci |
-| | Outbound | `snet-db` | 5432 | Allow | połączenie z bazą, TLS 1.2 |
-| DB (PostgreSQL) | Inbound | `snet-app` (10.0.2.0/24) | 5432 | Allow | tylko backend |
-| | Inbound | VirtualNetwork | dowolny | Deny | pozostałe podsieci |
-| | Inbound | Internet | dowolny | Deny | brak publicznego dostępu |
-| | Outbound | – | – | domyślne Azure | baza nie inicjuje połączeń |
-
-
-### Weryfikacja
-
-| Test | Jak sprawdzić | Oczekiwany wynik |
-|---|---|---|
-| Baza niedostępna z internetu | `Test-NetConnection psql-inqhub.postgres.database.azure.com -Port 5432` | brak połączenia albo brak nazwy w DNS |
-| Backend niedostępny z internetu | publiczny adres backendu z `/api/health` | brak odpowiedzi API |
-| Przekierowanie na HTTPS | `curl -I http://<adres frontendu>` | kod przekierowania i `Location: https://...` |
-| Nagłówki bezpieczeństwa | DevTools → Network → Response Headers | `strict-transport-security`, `x-content-type-options`, `x-frame-options`, `referrer-policy` |
-| Zapis danych | dodanie wyceny w aplikacji i odświeżenie strony | wycena widoczna na liście |
-
-## Architektura
-
-```mermaid
-%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 5, "bottom": 25}}}}%%
-flowchart LR
-    U["Użytkownik"]
-    subgraph VNET["vnet-projekt 10.0.0.0/16 – Azure"]
-        subgraph APP["snet-app 10.0.2.0/24 – Container Apps cae-inqhub"]
-            FE["Presentation<br/>ca-inqhub-frontend<br/>nginx + React"]
-            BE["Application<br/>ca-inqhub-backend<br/>FastAPI"]
-        end
-        subgraph DBNET["snet-db 10.0.3.0/24 – prywatna"]
-            DB[("Data<br/>psql-inqhub<br/>PostgreSQL 16")]
-        end
-    end
-    LOG["Log Analytics<br/>log-inqhub"]
-
-    U -- "HTTPS 443" --> FE
-    FE -- "/api, port 8000<br/>tylko wewnątrz środowiska" --> BE
-    BE -- "port 5432, TLS" --> DB
-    BE -. "logi" .-> LOG
-    DB -. "logi" .-> LOG
-```
-
-| Warstwa | Zasoby | Dostęp |
-|---|---|---|
-| Web | `ca-inqhub-frontend` – nginx serwuje React i przekazuje `/api` do backendu | jedyny publiczny punkt wejścia, tylko HTTPS |
-| App | `ca-inqhub-backend` – FastAPI | ingress wewnętrzny, niedostępny z internetu |
-| Dane | `psql-inqhub` – PostgreSQL 16 Flexible Server | prywatna podsieć, `nsg-db` wpuszcza 5432 tylko z `snet-app` |
-| Logi | `log-inqhub` – logi kontenerów i bazy | portal Azure, zapytania KQL |
-| CI/CD | GitHub Actions → GHCR → Container Apps | logowanie do Azure przez OIDC, bez haseł w repo |
-
 ## Branche
 
 Domyślna gałąź to `development`.
@@ -329,44 +367,3 @@ Domyślna gałąź to `development`.
 - `development` – bieżąca praca, tu trafiają PR-y z gałęzi roboczych
 - `release/*` – zamrożona wersja przed wydaniem, tylko poprawki
 - gałęzie robocze: `feature/`, `fix/`, `docs/`, `chore/`
-
-
-## Testy
-
-| Rodzaj | Gdzie | Uruchomienie |
-|---|---|---|
-| jednostkowe | `backend/tests` | `cd backend && pytest -v` |
-| API | `backend/tests/test_live_api.py` | `cd backend && LIVE_APP_URL=http://localhost:8000 pytest tests/test_live_api.py -v` |
-| E2E | `e2e/tests` | `cd e2e && npm ci && npx playwright install --with-deps chromium && npx playwright test` |
-
-Testy API i E2E wymagają działającej aplikacji. Adres podaje `LIVE_APP_URL` (dla E2E domyślnie `http://localhost:5173`), konto `LIVE_USER` i `LIVE_PASSWORD` (domyślnie konto testowe z lokalnej bazy). Bez `LIVE_APP_URL` testy API są pomijane. Na systemach nieobsługiwanych przez Playwright testy E2E można uruchomić w obrazie `mcr.microsoft.com/playwright`.
-
-### Wyniki w CI
-
-Testy jednostkowe idą przy każdym pushu i PR. Po wdrożeniu na `main` job `e2e-tests` uruchamia testy API i E2E na produkcji. Raporty są w przebiegu w Actions → **Artifacts** → `raporty-testow`:
-
-- `backend/test-results/api.xml` – wynik testów API (JUnit)
-- `e2e/playwright-report/index.html` – raport HTML Playwrighta
-- `e2e/test-results/` – przy błędzie screenshot, wideo i trace (`npx playwright show-trace <plik>`)
-
-Czerwony `e2e-tests` przy zielonym `healthcheck` oznacza, że aplikacja działa, ale któraś ścieżka zwraca zły wynik. Zacznij od raportu HTML.
-
-
-## Monitoring i koszty
-
-| Obszar | Konfiguracja |
-|---|---|
-| Budżet | Azure Cost Management, 5 USD/mies., alerty e-mail do zespołu przy 50%, 80% i 100% |
-| Health check | `GET /api/health`: 200 `UP` albo 503 `DOWN` bez bazy; sonda readiness backendu i sprawdzenie po wdrożeniu |
-| Sondy liveness | backend `/api/version` (niezależna od bazy), frontend `/` |
-| Logi | Log Analytics `log-inqhub`, retencja 30 dni, limit 0,5 GB/dzień; backend w `ContainerAppConsoleLogs_CL`, baza w `AzureDiagnostics`; poziom: `LOG_LEVEL` |
-| Dashboard | `inq-hub monitoring` w `rg-wsb-projekt`: żądania wg kodów, czas odpowiedzi, CPU i pamięć, metryki bazy |
-
-Zdarzenia backendu w Log Analytics:
-
-```kusto
-ContainerAppConsoleLogs_CL
-| where ContainerAppName_s == "ca-inqhub-backend"
-| where Log_s has_any ("WARNING", "ERROR")
-| order by TimeGenerated desc
-```
