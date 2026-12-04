@@ -34,6 +34,17 @@ Hanka&Kartony
 
 ## Deploy
 
+### Wdrożenie (CI/CD)
+
+Każdy push i PR do `development`, `main` i `release/**` uruchamia CI: skan sekretów i podatności, testy backendu oraz build obrazów i frontendu. Push na `main` dodatkowo wdraża aplikację:
+
+1. obrazy backendu i frontendu trafiają do GHCR z tagiem commita,
+2. `az containerapp update` podmienia obrazy w Container Apps (logowanie do Azure przez OIDC),
+3. healthcheck sprawdza `/api/health` i czy `/api/version` zgadza się z commitem,
+4. testy API i E2E na produkcji.
+
+Infrastrukturę opisuje Terraform w `terraform/` (stan w Azure Storage). Obrazy kontenerów podmienia pipeline, nie Terraform.
+
 ### Baza danych w chmurze
 
 Backend łączy się z bazą jako `inqhub_app`, który może tylko odczytywać i zmieniać dane, bez zmian w strukturze tabel. Połączenie jest szyfrowane (`sslmode=require`). Pełne uprawnienia ma tylko administrator serwera.
@@ -170,6 +181,8 @@ docker rm -f inq-hub-backend inq-hub-frontend
 - ReDoc: http://localhost:8000/redoc
 - OpenAPI, np. do importu w Postmanie: http://localhost:8000/openapi.json
 
+Dokumentacja API jest dostępna tylko lokalnie – na produkcji nginx przekazuje wyłącznie ścieżki `/api`.
+
 Wszystkie ścieżki mają prefiks `/api`, np. `GET /api/quotes`.
 
 | Metoda | Ścieżka | Opis | Autoryzacja | Statusy |
@@ -199,7 +212,7 @@ W Swaggerze kliknij **Authorize** i podaj login i hasło, a token zostanie dodan
 Brak tokenu daje 401, a zalogowanie bez wymaganej roli daje 403.
 
 
-### Postman
+### Przykład zapytania (curl)
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8000/api/auth/login \
@@ -215,28 +228,35 @@ curl -X POST http://localhost:8000/api/quotes \
 
 ```
 inq-hub/
+├── .github/workflows/             # CI (ci.yml) i wdrożenie do Azure (deploy.yml)
 ├── backend/
 │   ├── app/
-│   │   ├── core/                  # konfiguracja, połączenie z bazą, obsługa błędów
+│   │   ├── core/                  # konfiguracja, połączenie z bazą, bezpieczeństwo, obsługa błędów
 │   │   ├── models/                # modele bazy danych
 │   │   ├── routers/               # endpointy API
 │   │   ├── schemas/               # walidacja danych
+│   │   ├── scripts/               # init_db – tabele i dane startowe w chmurze
 │   │   ├── services/              # logika biznesowa
 │   │   └── main.py                # aplikacja FastAPI
-│   ├── tests/
+│   ├── db/                        # schemat SQL, dane testowe, użytkownik aplikacji
+│   ├── tests/                     # testy jednostkowe i testy API
+│   ├── Dockerfile
 │   └── requirements.txt
 ├── docs/
-│   ├── database/                  # schemat bazy i dane testowe
-│   └── mockups/                   # makiety stron
+│   └── oidc-setup.md              # logowanie GitHub Actions do Azure (OIDC)
+├── e2e/                           # testy E2E (Playwright)
 ├── frontend/
-│   └── src/
-│       ├── api/                   # komunikacja z backendem
-│       ├── components/            # komponenty wielokrotnego użytku
-│       ├── pages/                 # widoki/strony
-│       └── types/                 # typy danych
-├── shared/
+│   ├── src/
+│   │   ├── api/                   # komunikacja z backendem
+│   │   ├── components/            # komponenty wielokrotnego użytku
+│   │   ├── pages/                 # widoki/strony
+│   │   └── types/                 # typy danych
+│   ├── Dockerfile
+│   └── nginx.conf                 # serwowanie aplikacji i przekazywanie /api do backendu
 ├── terraform/                     # infrastruktura Azure
+├── .env.example                   # wzór konfiguracji lokalnej bazy
 ├── docker-compose.yml             # lokalna baza danych
+├── CONTRIBUTING.MD
 └── README.md
 ```
 
@@ -303,8 +323,12 @@ flowchart LR
 
 ## Branche
 
-- `main` – stabilna wersja
-- `development` – bieżąca praca, tu trafiają zmiany przed mergem do `main`
+Domyślna gałąź to `development`.
+
+- `main` – wersja wdrożona na produkcję
+- `development` – bieżąca praca, tu trafiają PR-y z gałęzi roboczych
+- `release/*` – zamrożona wersja przed wydaniem, tylko poprawki
+- gałęzie robocze: `feature/`, `fix/`, `docs/`, `chore/`
 
 
 ## Testy
@@ -312,7 +336,7 @@ flowchart LR
 | Rodzaj | Gdzie | Uruchomienie |
 |---|---|---|
 | jednostkowe | `backend/tests` | `cd backend && pytest -v` |
-| API | `backend/tests/test_live_api.py` | `LIVE_APP_URL=http://localhost:8000 pytest tests/test_live_api.py -v` |
+| API | `backend/tests/test_live_api.py` | `cd backend && LIVE_APP_URL=http://localhost:8000 pytest tests/test_live_api.py -v` |
 | E2E | `e2e/tests` | `cd e2e && npm ci && npx playwright install --with-deps chromium && npx playwright test` |
 
 Testy API i E2E wymagają działającej aplikacji. Adres podaje `LIVE_APP_URL` (dla E2E domyślnie `http://localhost:5173`), konto `LIVE_USER` i `LIVE_PASSWORD` (domyślnie konto testowe z lokalnej bazy). Bez `LIVE_APP_URL` testy API są pomijane. Na systemach nieobsługiwanych przez Playwright testy E2E można uruchomić w obrazie `mcr.microsoft.com/playwright`.
