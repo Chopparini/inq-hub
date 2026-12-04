@@ -170,24 +170,26 @@ docker rm -f inq-hub-backend inq-hub-frontend
 - ReDoc: http://localhost:8000/redoc
 - OpenAPI, np. do importu w Postmanie: http://localhost:8000/openapi.json
 
-| Metoda | Ścieżka | Opis | Statusy |
-|---|---|---|---|
-| POST | `/auth/register` | rejestracja, nowe konto ma rolę `sales` | 201, 400, 500 |
-| POST | `/auth/login` | logowanie (formularz `username`, `password`), zwraca token | 200, 400, 401, 500 |
-| GET | `/auth/me` | dane zalogowanego użytkownika, wymaga tokenu | 200, 401, 500 |
-| GET | `/health` | stan serwera i połączenia z bazą | 200, 503 |
-| GET | `/version` | identyfikator commita wdrożonej wersji | 200 |
-| GET | `/quotes` | lista wycen z klientem i sumą | 200, 500 |
-| GET | `/quotes/{id}` | szczegóły wyceny z pozycjami | 200, 400, 404, 500 |
-| POST | `/quotes` | utworzenie wyceny, numer nadaje serwer | 201, 400, 500 |
-| PUT | `/quotes/{id}` | zastąpienie nagłówka i pozycji wyceny | 200, 400, 404, 500 |
-| DELETE | `/quotes/{id}` | usunięcie wyceny z pozycjami | 204, 400, 404, 500 |
-| GET | `/clients` | lista klientów z pełnymi danymi | 200, 500 |
-| GET | `/clients/{id}` | szczegóły klienta | 200, 400, 404, 500 |
-| POST | `/clients` | dodanie klienta, tylko admin | 201, 400, 401, 403, 500 |
-| PUT | `/clients/{id}` | edycja klienta, tylko admin | 200, 400, 401, 403, 404, 500 |
-| DELETE | `/clients/{id}` | usunięcie klienta bez wycen, tylko admin | 204, 400, 401, 403, 404, 500 |
-| GET | `/products` | lista aktywnych produktów do formularza | 200, 500 |
+Wszystkie ścieżki mają prefiks `/api`, np. `GET /api/quotes`.
+
+| Metoda | Ścieżka | Opis | Autoryzacja | Statusy |
+|---|---|---|---|---|
+| POST | `/auth/register` | rejestracja, nowe konto ma rolę `sales` | – | 201, 400, 500 |
+| POST | `/auth/login` | logowanie (formularz `username`, `password`), zwraca token | – | 200, 400, 401, 500 |
+| GET | `/auth/me` | dane zalogowanego użytkownika | token | 200, 401, 500 |
+| GET | `/health` | stan serwera i połączenia z bazą | – | 200, 503 |
+| GET | `/version` | identyfikator commita wdrożonej wersji | – | 200 |
+| GET | `/quotes` | lista wycen z klientem i sumą | token | 200, 401, 500 |
+| GET | `/quotes/{id}` | szczegóły wyceny z pozycjami | token | 200, 400, 401, 404, 500 |
+| POST | `/quotes` | utworzenie wyceny, numer nadaje serwer | token | 201, 400, 401, 500 |
+| PUT | `/quotes/{id}` | zastąpienie nagłówka i pozycji wyceny | token | 200, 400, 401, 404, 500 |
+| DELETE | `/quotes/{id}` | usunięcie wyceny z pozycjami | token | 204, 400, 401, 404, 500 |
+| GET | `/clients` | lista klientów z pełnymi danymi | token | 200, 401, 500 |
+| GET | `/clients/{id}` | szczegóły klienta | token | 200, 400, 401, 404, 500 |
+| POST | `/clients` | dodanie klienta | token, admin | 201, 400, 401, 403, 500 |
+| PUT | `/clients/{id}` | edycja klienta | token, admin | 200, 400, 401, 403, 404, 500 |
+| DELETE | `/clients/{id}` | usunięcie klienta bez wycen | token, admin | 204, 400, 401, 403, 404, 500 |
+| GET | `/products` | lista aktywnych produktów do formularza | token | 200, 401, 500 |
 
 
 ### Autoryzacja
@@ -200,7 +202,11 @@ Brak tokenu daje 401, a zalogowanie bez wymaganej roli daje 403.
 ### Postman
 
 ```bash
+TOKEN=$(curl -s -X POST http://localhost:8000/api/auth/login \
+  -d "username=handlowy&password=demo123" | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
+
 curl -X POST http://localhost:8000/api/quotes \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"clientId": 2, "items": [{"productId": 1, "quantity": 500}]}'
 ```
