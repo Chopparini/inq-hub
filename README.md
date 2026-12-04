@@ -245,23 +245,34 @@ inq-hub/
 ## Architektura
 
 ```mermaid
+%%{init: {"flowchart": {"subGraphTitleMargin": {"top": 5, "bottom": 25}}}}%%
 flowchart LR
-    U[Przeglądarka użytkownika]
-    subgraph VNET[vnet-projekt 10.0.0.0/16 – Azure]
-        subgraph WEB[snet-web 10.0.1.0/24 – publiczna]
-            N[Nginx + React]
+    U["Użytkownik"]
+    subgraph VNET["vnet-projekt 10.0.0.0/16 – Azure"]
+        subgraph APP["snet-app 10.0.2.0/24 – Container Apps cae-inqhub"]
+            FE["Presentation<br/>ca-inqhub-frontend<br/>nginx + React"]
+            BE["Application<br/>ca-inqhub-backend<br/>FastAPI"]
         end
-        subgraph APP[snet-app 10.0.2.0/24 – prywatna]
-            A[FastAPI :8000]
-        end
-        subgraph DB[snet-db 10.0.3.0/24 – prywatna]
-            P[(PostgreSQL :5432)]
+        subgraph DBNET["snet-db 10.0.3.0/24 – prywatna"]
+            DB[("Data<br/>psql-inqhub<br/>PostgreSQL 16")]
         end
     end
-    U -- HTTP/HTTPS 80/443 --> N
-    N -- REST /api :8000 --> A
-    A -- SQL :5432 --> P
+    LOG["Log Analytics<br/>log-inqhub"]
+
+    U -- "HTTPS 443" --> FE
+    FE -- "/api, port 8000<br/>tylko wewnątrz środowiska" --> BE
+    BE -- "port 5432, TLS" --> DB
+    BE -. "logi" .-> LOG
+    DB -. "logi" .-> LOG
 ```
+
+| Warstwa | Zasoby | Dostęp |
+|---|---|---|
+| Web | `ca-inqhub-frontend` – nginx serwuje React i przekazuje `/api` do backendu | jedyny publiczny punkt wejścia, tylko HTTPS |
+| App | `ca-inqhub-backend` – FastAPI | ingress wewnętrzny, niedostępny z internetu |
+| Dane | `psql-inqhub` – PostgreSQL 16 Flexible Server | prywatna podsieć, `nsg-db` wpuszcza 5432 tylko z `snet-app` |
+| Logi | `log-inqhub` – logi kontenerów i bazy | portal Azure, zapytania KQL |
+| CI/CD | GitHub Actions → GHCR → Container Apps | logowanie do Azure przez OIDC, bez haseł w repo |
 
 ## Branche
 
