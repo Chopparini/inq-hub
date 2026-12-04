@@ -1,24 +1,36 @@
 # inq-hub
-Inq-Hub - System zarzadzania wycenami firmy sprzedażowej.
+
+[![CI & Security Scan](https://github.com/Chopparini/inq-hub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Chopparini/inq-hub/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Chopparini/inq-hub?include_prereleases)](https://github.com/Chopparini/inq-hub/releases)
+[![Live](https://img.shields.io/badge/live-Azure-0078D4)](https://ca-inqhub-frontend.livelybeach-e6086523.swedencentral.azurecontainerapps.io)
+
+**Aplikacja:** https://ca-inqhub-frontend.livelybeach-e6086523.swedencentral.azurecontainerapps.io
+(pierwsze wejście po przerwie trwa ok. 30 s – Azure usypia nieużywane zasoby)
+
+## O projekcie
+
+Inq-Hub to system do przygotowywania wycen opakowań kartonowych dla firmy sprzedażowej. Handlowiec wybiera klienta i produkty z katalogu, podaje nakład, a system nadaje numer wyceny, liczy wartość i przechowuje historię ze statusem (wersja robocza, wysłana, zaakceptowana). Zastępuje wyceny prowadzone w arkuszach i mailach jednym miejscem dostępnym z przeglądarki.
 
 ## Zespół
-Nazwa: Hanka&Kartony 
 
-Skład:  
+Hanka&Kartony
 
-1. PM/Backend: Paulina Piotrowska 95505  
-
-2. Frontend: Olena Hakman 78207 
-
-3. DBA/DevOps: Kornel Kopa 95162 
+| Osoba | Nr albumu | Rola |
+|---|---|---|
+| Paulina Piotrowska | 95505 | PM, Backend |
+| Olena Hakman | 78207 | Frontend |
+| Kornel Kopa | 95162 | DBA, DevOps |
 
 ## Stack
 
 | Warstwa | Technologie |
 |---|---|
-| Backend | Python, FastAPI |
-| Frontend | React,  TypeScript, Tailwind CSS |
-| DBA | PostgreSQL - Azure Database for PostgreSQL / MySQL  |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, nginx |
+| Backend | Python 3.12, FastAPI, SQLAlchemy, Pydantic, JWT |
+| Baza danych | PostgreSQL 16 – Azure Database for PostgreSQL Flexible Server, lokalnie Docker |
+| Chmura | Azure Container Apps, VNet z prywatnymi podsieciami, Log Analytics |
+| IaC i CI/CD | Terraform, GitHub Actions, GitHub Container Registry |
+| Testy | pytest, httpx, Playwright |
 
 ## Deploy
 
@@ -40,108 +52,117 @@ Nowa baza wymaga dwóch kroków, oba w kontenerze backendu (baza nie jest dostę
 
 ## Uruchomienie lokalne
 
+Baza działa zawsze w Dockerze. Backend i frontend można uruchomić lokalnie albo w kontenerach.
+
+### Wymagania
+
+- [Docker](https://docs.docker.com/get-docker/) z Docker Compose
+- do uruchomienia lokalnie: Python 3.12+ i [Node.js](https://nodejs.org/) 20+ (na Linux/WSL najprościej przez [nvm](https://github.com/nvm-sh/nvm): `nvm install --lts`)
+
+### 1. Pobranie repo i konfiguracja
+
 ```bash
 git clone https://github.com/Chopparini/inq-hub.git
 cd inq-hub
+cp .env.example .env
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 ```
 
-### Wymagania
-- Python 3.12+
-- PostgreSQL 16 (lokalnie w Dockerze)
-- [Node.js](https://nodejs.org/) 20+ (razem z npm)
-> Na Linux/WSL najprościej zainstalować Node przez [nvm](https://github.com/nvm-sh/nvm): `nvm install --lts`
-
-### Baza danych (Docker)
-
-Z głównego katalogu repo:
+| Plik | Do czego | Co uzupełnić |
+|---|---|---|
+| `.env` | baza w Dockerze | `POSTGRES_DB=inqhub`, `POSTGRES_USER`, `POSTGRES_PASSWORD` – dowolne wartości |
+| `backend/.env` | backend | `SECRET_KEY` – wygeneruj poleceniem niżej, `DATABASE_URL` jest gotowy |
+| `frontend/.env` | frontend lokalnie (nie w kontenerze) | nic |
 
 ```bash
-cp .env.example .env   # uzupełnij POSTGRES_DB (inqhub), POSTGRES_USER, POSTGRES_PASSWORD
+python3 -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Pliki `.env` są w `.gitignore` – nie commituj ich.
+
+### 2. Baza danych
+
+```bash
 docker compose up -d
 ```
 
-Plik `.env` jest w `.gitignore` – nie commituj go.
-Przy pierwszym starcie Postgres sam wykonuje `backend/db/schema.sql`, `test_data.sql` (konta), `seed.sql` (klienci, produkty, wyceny) i `app_user.sql` (użytkownik bazy dla backendu).
+Przy pierwszym starcie Postgres sam wykonuje `backend/db/schema.sql`, `test_data.sql` (konta), `seed.sql` (klienci, produkty, wyceny) i `app_user.sql` (użytkownik `inqhub_app`, przez którego łączy się backend – może tylko odczytywać i zmieniać dane).
 
 ```bash
 docker compose down      # zatrzymanie, dane zostają
-docker compose down -v   # zatrzymanie i usunięcie danych (przy zmianie schematu)
+docker compose down -v   # zatrzymanie i usunięcie danych (np. po zmianie schematu)
 ```
 
-Konta testowe z `test_data.sql`:
+Konta testowe:
 
 | Login | Hasło | Rola |
 |---|---|---|
 | `admin` | `demo123` | admin |
 | `handlowy` | `demo123` | sales |
 
-Backend łączy się z bazą jako `inqhub_app` (hasło `demo123`), który może tylko odczytywać i zmieniać dane, bez zmian w strukturze tabel. Konto z `POSTGRES_USER` jest właścicielem bazy.
+### 3. Backend
 
-
-### Backend
-
-Wymaga działającej lokalnie bazy danych.
+**Lokalnie**
 
 ```bash
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # uzupełnij SECRET_KEY, DATABASE_URL jest gotowy dla lokalnej bazy
 uvicorn app.main:app --reload --port 8000
 ```
 
-`SECRET_KEY` wygenerujesz poleceniem:
+**W kontenerze** (z głównego katalogu repo)
 
 ```bash
-python -c "import secrets; print(secrets.token_hex(32))"
+docker build -t inq-hub-backend backend
+docker run -d --name inq-hub-backend -p 8000:8000 \
+  --add-host=host.docker.internal:host-gateway \
+  --env-file backend/.env \
+  -e "DATABASE_URL=postgresql+psycopg://inqhub_app:demo123@host.docker.internal:5432/inqhub" \
+  inq-hub-backend
 ```
 
 API: http://localhost:8000/api, Swagger: http://localhost:8000/docs
 
-### Backend w Dockerze
+### 4. Frontend
 
-```bash
-cd backend
-docker build -t inq-hub-backend .
-docker run --rm -p 8000:8000 \
-  -e "DATABASE_URL=postgresql+psycopg://USER:HASLO@host.docker.internal:5432/inqhub" \
-  -e "SECRET_KEY=TWOJ_KLUCZ" \
-  inq-hub-backend
-```
-
-### Frontend
+**Lokalnie**
 
 ```bash
 cd frontend
-cp .env.example .env
 npm install
 npm run dev
 ```
 
 Aplikacja: http://localhost:5173
 
-### Frontend w Dockerze
+**W kontenerze** (z głównego katalogu repo; nginx przekazuje `/api` do backendu z `BACKEND_URL`)
 
 ```bash
-cd frontend
-docker build -t inq-hub-frontend --build-arg VITE_API_BASE_URL=http://localhost:8000/api .
-docker run -d -p 8080:80 --name inq-hub-frontend inq-hub-frontend
+docker build -t inq-hub-frontend frontend
+docker run -d --name inq-hub-frontend -p 8080:8080 \
+  --add-host=host.docker.internal:host-gateway \
+  -e "BACKEND_URL=http://host.docker.internal:8000" \
+  inq-hub-frontend
 ```
 
 Aplikacja: http://localhost:8080
 
-Zatrzymanie i usunięcie kontenera:
+Zatrzymanie kontenerów backendu i frontendu:
+
 ```bash
-docker stop inq-hub-frontend && docker rm inq-hub-frontend
+docker rm -f inq-hub-backend inq-hub-frontend
 ```
-
-
 
 ## Funkcjonalności
 
-- Rejestracja i logowanie
-- Zapis i przeglądanie wycen/ofert 
+- Rejestracja i logowanie (role: handlowiec, administrator)
+- Wyceny: tworzenie, edycja, usuwanie, statusy (wersja robocza, wysłana, zaakceptowana)
+- Lista wycen z filtrowaniem po statusie i kliencie oraz podsumowaniem (liczba wycen, aktywne, łączna wartość)
+- Baza klientów – przeglądanie; dodawanie, edycja i usuwanie dla administratora
+- Katalog produktów do wyboru w wycenie, cena z cennika albo własna
 
 ## API
 
