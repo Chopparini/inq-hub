@@ -504,7 +504,7 @@ export default function App({ user, onLogout }: AppProps) {
                 </div>
               </div>
               <div className="px-5 py-3.5 rounded-2xl bg-slate-900/50 border border-slate-800/80">
-                <span className="text-xs font-medium text-slate-400">Aktywne w toku</span>
+                <span className="text-xs font-medium text-slate-400">Aktywne wyceny</span>
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-2xl font-bold text-purple-400">{stats.active}</span>
                 </div>
